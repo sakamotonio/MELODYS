@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ランダム旋律ジェネレーター</title>
+
+  <style>
+    body {
+      margin: 0;
+      font-family: sans-serif;
+      background: #f3f4f6;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .card {
+      background: white;
+      padding: 30px;
+      border-radius: 24px;
+      width: 100%;
+      max-width: 700px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+    }
+
+    h1 {
+      text-align: center;
+      margin-bottom: 10px;
+    }
+
+    .desc {
+      text-align: center;
+      color: #666;
+      margin-bottom: 25px;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 20px;
+      background: #f9fafb;
+      padding: 20px;
+      border-radius: 18px;
+      margin-bottom: 30px;
+    }
+
+    .melody {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 30px;
+    }
+
+    .note {
+      width: 70px;
+      height: 70px;
+      border-radius: 18px;
+      background: #e5e7eb;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-size: 24px;
+      font-weight: bold;
+    }
+
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    button {
+      border: none;
+      padding: 14px 24px;
+      border-radius: 16px;
+      cursor: pointer;
+      font-size: 16px;
+      transition: 0.2s;
+    }
+
+    button:hover {
+      transform: scale(1.05);
+    }
+
+    .primary {
+      background: black;
+      color: white;
+    }
+
+    .secondary {
+      background: white;
+      border: 2px solid black;
+    }
+
+    .answerHidden {
+      filter: blur(10px);
+    }
+
+    .footer {
+      margin-top: 25px;
+      text-align: center;
+      color: #777;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>ランダム旋律ジェネレーター</h1>
+
+    <div class="desc">
+      ギター耳コピ・指板トレーニング用
+    </div>
+
+    <div class="controls">
+      <div>
+        <label>音数: <span id="lengthValue">5</span></label>
+        <input type="range" id="length" min="3" max="12" value="5" />
+      </div>
+
+      <div>
+        <label>BPM: <span id="tempoValue">120</span></label>
+        <input type="range" id="tempo" min="40" max="240" step="1" value="120" />
+      </div>
+
+      <div>
+        <label>次の問題まで(拍): <span id="intervalValue">4</span></label>
+        <input type="range" id="interval" min="1" max="16" step="1" value="4" />
+      </div>
+
+      <div>
+        <label>
+          ジャズ風旋律固定
+        </label>
+      </div>
+
+      <div>
+        <label>
+          <input type="checkbox" id="rhythmMode" checked />
+          リズムクリック
+        </label>
+      </div>
+
+      <div>
+        <label>
+          <input type="checkbox" id="noRepeat" checked />
+          同音連続禁止
+        </label>
+      </div>
+    </div>
+
+    <div class="melody" id="melody"></div>
+
+    <div class="buttons">
+      <button class="primary" onclick="generateMelody()">新しく生成</button>
+      <button class="secondary" onclick="playMelody()">再生</button>
+      <button class="secondary" onclick="toggleAutoPlay()">自動連続再生</button>
+      <button class="secondary" onclick="toggleAnswer()">答え表示/非表示</button>
+    </div>
+
+    <div class="footer">
+      まずは「聴く → 歌う → 弾く」の順で練習すると効果的。
+    </div>
+  </div>
+
+  <script>
+    const notes = [
+      'C', 'C#', 'D', 'D#', 'E', 'F',
+      'F#', 'G', 'G#', 'A', 'A#', 'B'
+    ];
+
+    const frequencies = {
+      C3: 130.81,
+      'C#3': 138.59,
+      D3: 146.83,
+      'D#3': 155.56,
+      E3: 164.81,
+      F3: 174.61,
+      'F#3': 185.00,
+      G3: 196.00,
+      'G#3': 207.65,
+      A3: 220.00,
+      'A#3': 233.08,
+      B3: 246.94,
+      C4: 261.63,
+      'C#4': 277.18,
+      D4: 293.66,
+      'D#4': 311.13,
+      E4: 329.63,
+      F4: 349.23,
+      'F#4': 369.99,
+      G4: 392.00,
+      'G#4': 415.30,
+      A4: 440.00,
+      'A#4': 466.16,
+      B4: 493.88
+    };
+
+    const guitarRange = Object.keys(frequencies);
+
+    const jazzPool = [
+      'C4','D#4','F4','F#4','G4','A#4',
+      'D4','E4','G#4','A4','C#4'
+    ];
+
+    let melody = [];
+    let answerVisible = true;
+    let autoPlay = false;
+    let autoLoopTimeout = null;
+    let audioCtx = null;
+
+    const melodyDiv = document.getElementById('melody');
+
+    document.getElementById('length').addEventListener('input', e => {
+      document.getElementById('lengthValue').innerText = e.target.value;
+    });
+
+    document.getElementById('tempo').addEventListener('input', e => {
+      document.getElementById('tempoValue').innerText = e.target.value;
+    });
+
+    document.getElementById('interval').addEventListener('input', e => {
+      document.getElementById('intervalValue').innerText = e.target.value;
+    });
+
+    function generateMelody() {
+      const length = Number(document.getElementById('length').value);
+      const noRepeat = document.getElementById('noRepeat').checked;
+
+      melody = [];
+      let previous = null;
+
+      for (let i = 0; i < length; i++) {
+        let note;
+
+        const pool = jazzPool;
+
+        do {
+          note = pool[Math.floor(Math.random() * pool.length)];
+        } while (noRepeat && note === previous);
+
+        melody.push(note);
+        previous = note;
+      }
+
+      renderMelody();
+    }
+
+    function renderMelody() {
+      melodyDiv.innerHTML = '';
+
+      melody.forEach(note => {
+        const div = document.createElement('div');
+        div.className = 'note';
+
+        if (!answerVisible) {
+          div.classList.add('answerHidden');
+        }
+
+        div.innerText = note.replace('3','').replace('4','');
+        melodyDiv.appendChild(div);
+      });
+    }
+
+    function toggleAnswer() {
+      answerVisible = !answerVisible;
+      renderMelody();
+    }
+
+    async function playClick(duration = 80) {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+
+      const ctx = audioCtx;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'square';
+      osc.frequency.value = 1200;
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      const now = ctx.currentTime;
+
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration / 1000);
+
+      osc.start(now);
+      osc.stop(now + duration / 1000);
+
+      return new Promise(resolve => {
+        setTimeout(() => {
+          // iPhone対策: closeしない
+          resolve();
+        }, duration + 20);
+      });
+    }
+
+    async function playTone(freq, duration) {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+
+      const ctx = audioCtx;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+
+      osc1.type = 'triangle';
+      osc2.type = 'sine';
+
+      osc1.frequency.value = freq;
+      osc2.frequency.value = freq * 2;
+
+      filter.type = 'lowpass';
+      filter.frequency.value = 2500;
+
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(filter);
+      filter.connect(ctx.destination);
+
+      const now = ctx.currentTime;
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration / 1000);
+
+      osc1.start(now);
+      osc2.start(now);
+
+      osc1.stop(now + duration / 1000);
+      osc2.stop(now + duration / 1000);
+
+      return new Promise(resolve => {
+        setTimeout(() => {
+          ctx.close();
+          resolve();
+        }, duration + 50);
+      });
+    }
+
+    async function playMelody() {
+      const bpm = Number(document.getElementById('tempo').value);
+      const tempo = 60000 / bpm;
+
+      const rhythmMode = document.getElementById('rhythmMode').checked;
+
+      for (const note of melody) {
+        if (rhythmMode) {
+          await playClick(60);
+        }
+
+        await playTone(frequencies[note], tempo);
+      }
+    }
+
+    async function autoPlayLoop() {
+      if (!autoPlay) return;
+
+      document.body.addEventListener('touchstart', async () => {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+    }, { once: true });
+
+    generateMelody();
+      answerVisible = false;
+      renderMelody();
+
+      await playMelody();
+
+      const beats = Number(document.getElementById('interval').value);
+      const bpm = Number(document.getElementById('tempo').value);
+      const interval = (60000 / bpm) * beats;
+
+      autoLoopTimeout = setTimeout(() => {
+        autoPlayLoop();
+      }, interval);
+    }
+
+    function toggleAutoPlay() {
+      autoPlay = !autoPlay;
+
+      if (autoPlay) {
+        autoPlayLoop();
+      } else {
+        clearTimeout(autoLoopTimeout);
+      }
+    }
+
+    generateMelody();
+  </script>
+</body>
+</html>
